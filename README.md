@@ -1,10 +1,10 @@
 # Python Panthers | The Dugout
 
-**Wanisha · Advanced Python for AI · Deliverable 2**
+**Wanisha · Advanced Python for AI · Deliverable 4**
 
 Build a PSL fantasy cricket XI from 142 players across eight franchises. The original team costs **99.5 credits**. Saim Ayub (P012) is captain and Faheem Ashraf (P027) is vice-captain. The starters include one wicket-keeper, four batters, two all-rounders and four bowlers. Karachi Kings contribute five players.
 
-[Step-by-step PDF](Python_Panthers_Guide.pdf) · [GitHub upload instructions](GITHUB_GUIDE.md) · [API screenshot](Dugout_API_Docs.png) · [Invalid requests](my_bad_teams.md) · [Data sources](SOURCES.md)
+[Week 2 starter guide](Python_Panthers_Guide.pdf) · [GitHub upload instructions](GITHUB_GUIDE.md) · [API screenshot](Dugout_API_Docs.png) · [Invalid requests](my_bad_teams.md) · [Data sources](SOURCES.md)
 
 ## Run the project
 
@@ -54,7 +54,7 @@ python -m pip install -r requirements-dev.txt
 python -m unittest discover -v
 ```
 
-The standalone Week 1 program is retained for comparison. The dashboard and all other checks use the shared package and CSV files. The validator accepts the Panthers, two of six mixed examples and all three legal JSON teams. Each rejection file ends with **6 of 6 refused**. The 23 automated tests use temporary registries. The included GitHub Actions workflow runs on Windows and Linux when enabled.
+The standalone Week 1 program is retained for comparison. The dashboard and all other checks use the shared package and CSV files. The validator accepts the Panthers, two of six mixed examples and all three legal JSON teams. Each rejection file ends with **6 of 6 refused**. The 53 automated tests use temporary registries. The included GitHub Actions workflow runs on Windows and Linux when enabled.
 
 ## API
 
@@ -69,7 +69,8 @@ The standalone Week 1 program is retained for comparison. The dashboard and all 
 | GET | `/teams` | List saved teams |
 | GET | `/teams/{id}` | Retrieve one team, its selections and credits |
 | POST | `/transfers/{outgoing_id}` | Suggest legal same-role swaps using the supplied XI |
-| GET | `/matches` | Return four scorecards and each match's top three scorers |
+| GET | `/teams/{team_id}/points` | Score a saved XI across 12 matches |
+| GET | `/matches` | Return twelve scorecards and each match's top three scorers |
 
 A successful registration returns 201. Selection errors return 400, unknown IDs 404, malformed requests 422 and registry failures 503. The browser reads its defaults from an internal route at /builder-config.
 
@@ -93,22 +94,41 @@ A successful registration returns 201. Selection errors return 400, unknown IDs 
 
 Use a single server process on localhost. The first successful POST creates data/teams.json. This local file is excluded from Git and all users of the same instance can read it. Preserve a backup before repairing a corrupt registry. Never upload passwords or private keys. The transfer finder passes leadership to the replacement if a leader is swapped. Transfers change only the working XI until you register it.
 
-## Week 4 Session 15 — Auto-pick twist
+## Week 3 verification in VS Code
 
-The Auto-pick feature is available at `POST /teams/suggest`. It accepts a JSON object mapping player IDs to fantasy points. Example:
+After installation stop the server with Ctrl+C. Run the following from the folder containing check_points.py. On macOS or Linux use python after activation.
 
-```json
-{
-  "points": {
-    "P012": 42,
-    "P027": 35,
-    "P089": 38
-  }
-}
+```powershell
+.\.venv\Scripts\python.exe check_points.py
+.\.venv\Scripts\python.exe check_report.py
+.\.venv\Scripts\python.exe -m dugout.season
+.\.venv\Scripts\python.exe -m dugout.report
+.\.venv\Scripts\python.exe score.py
+.\.venv\Scripts\python.exe -m uvicorn dugout.api:app
 ```
 
-The response contains the selected eleven players, each player's points and points-per-credit ratio, total credits, expected points, captain and vice-captain. The selector respects the existing rules: exactly eleven different players, a maximum of 100 credits, role limits, a maximum of seven players from one franchise, and two different team leaders. It uses a greedy points-per-credit strategy: it fills each role's minimum first, then fills the remaining places with the highest-ranked affordable players.
+Expected results include 42 scoring checks, 127 historical players, and all seven leaderboard entries matching. The 34 historical matches in deliveries.csv supply the report. The separate 12 JSON matches supply fantasy team totals.
 
-**Scoring note:** this repository does not define an official fantasy-points formula. Therefore the endpoint accepts points from its caller and does not claim to calculate official fantasy points from match scorecards. Missing player IDs receive zero points. The algorithm is greedy and explainable, but it does not guarantee a mathematically optimal XI.
+In [Swagger](http://127.0.0.1:8000/docs), expand POST /teams, select Try it out, keep the Panthers example and select Execute. Copy the numeric team_id in the 201 response. Enter it in GET /teams/{team_id}/points and select Execute. Expect 1175.5 points for Wanisha. The players list covers the last match only. An unregistered ID returns 404.
 
-Try it in Swagger at `http://127.0.0.1:8000/docs` using `POST /teams/suggest`. To run the automated tests, install `requirements-dev.txt` and run `python -m unittest discover -v`.
+[Points screenshot](Panthers_Points.png) · [Season report](report.csv)
+
+## Week 4 Auto-pick and tests
+
+Use Python 3.12 in the project root. After installing requirements.txt as above, run these commands in PowerShell with the server stopped.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests
+.\.venv\Scripts\python.exe check_tests.py
+.\.venv\Scripts\python.exe -m uvicorn dugout.api:app
+```
+
+The suite includes 24 earlier checks plus 29 top-level tests, six for Auto-pick. The supplied PDF's four rule changes are applied one at a time to temporary edits of the source and restored. A test client deprecation warning may appear.
+
+In /docs, register the default Python Panthers XI with POST /teams and use its returned ID in GET /teams/{team_id}/suggest. Expect 1,175.5 points against 3,032 for Panthers Auto XI, a difference of 1,856.5. GET /twist returns an XI you can register and score separately. [Live response](Panthers_Week4_Swagger.png)
+
+The optimiser selects 11 distinct players subject to role limits, the seven-player franchise cap and 100 credits. It also assigns the two leadership multipliers. This measures the best possible score over the 12 recorded games, not future performance.
+
+For publication, use your own repository. After reviewing the final commit, tag it v1.0 and push the tag. Ask a classmate to clone that tag, follow the setup, and post a signed issue with their independent test results.
+
+Known gaps: the fixture file and named test skeleton were recreated from the brief. The runner was adapted from the supplied PDF. Remote publication, review and demo attendance have not been verified.

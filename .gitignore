@@ -13,3 +13,6 @@ data/.teams-*.tmp
 .env
 .idea/
 .ruff_cache/
+
+.venv*/
+dugout_env/

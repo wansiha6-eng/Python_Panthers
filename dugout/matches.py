@@ -80,3 +80,6 @@ def scorecard(match: dict) -> dict:
 
 def match_paths() -> list[Path]:
     return sorted((DATA / "matches").glob("match_*.json"))
+
+
+load_match = read_match

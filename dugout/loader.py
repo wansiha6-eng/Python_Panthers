@@ -86,3 +86,15 @@ def load_teams(path: Path, players: Pool) -> list[FantasyTeam]:
 
 # Week 1 used the singular spelling in its CSV exercise.
 load_player = load_players
+
+
+def load_teams_json(path, players):
+    path = Path(path)
+    return load_teams(path, players) if path.exists() else []
+
+
+def save_teams_json(path, teams):
+    """Export portable selection records for a later import."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([team.to_dict() for team in teams], indent=2), encoding="utf-8")

@@ -1,6 +1,8 @@
 """FastAPI routes for the team builder, player pool and match reports."""
 
 import logging
+from functools import lru_cache
+from .twist import best_legal_xi
 from collections import Counter
 from pathlib import Path
 from typing import Annotated
@@ -8,9 +10,10 @@ from typing import Annotated
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
 from fastapi.staticfiles import StaticFiles
 
+from .points import team_match_points, team_season_points
+from .tally import player_roles
 from .errors import InvalidTeamError, PlayerNotFoundError, RegistryError
 from .loader import DATA, load_players, load_team, team_from_row
 from .matches import match_paths, read_match, scorecard
@@ -18,19 +21,9 @@ from .models import Player, find_player
 from .registry import RegisteredTeam, TeamRequest, read_registered, register_team
 from .rules import MAX_CREDITS, MAX_FROM_ONE_FRANCHISE, ROLE_LIMITS, TEAM_SIZE
 from .transfers import transfer_options
-from .twist import best_legal_xi
 
 STATIC = Path(__file__).with_name("static")
 log = logging.getLogger(__name__)
-
-
-class AutoPickRequest(BaseModel):
-    """Caller-supplied fantasy points; no scoring formula is assumed."""
-
-    points: dict[str, float] = Field(
-        default_factory=dict,
-        description="Map player IDs to fantasy points, for example {\"P012\": 42}",
-    )
 
 
 def create_app(registry: Path = DATA / "teams.json") -> FastAPI:
@@ -43,7 +36,7 @@ def create_app(registry: Path = DATA / "teams.json") -> FastAPI:
     starter = example.to_dict()
     app = FastAPI(
         title="Python Panthers | Dugout API",
-        version="2.2",
+        version="4.0",
         docs_url=None,
         redoc_url=None,
         description="Build a PSL fantasy XI, register your team and explore match scores. "
@@ -135,18 +128,6 @@ def create_app(registry: Path = DATA / "teams.json") -> FastAPI:
         return find_player(pool, id)
 
     @app.post(
-        "/teams/suggest",
-        tags=["Teams"],
-        summary="Auto-pick the best legal XI by points per credit",
-    )
-    def suggest_team(body: AutoPickRequest) -> dict:
-        """Build an XI from caller-supplied points; points are not calculated here."""
-        try:
-            return best_legal_xi(pool, body.points)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post(
         "/teams",
         status_code=201,
         tags=["Teams"],
@@ -228,6 +209,45 @@ def create_app(registry: Path = DATA / "teams.json") -> FastAPI:
     )
     def matches():
         return [scorecard(read_match(path)) for path in match_paths()]
+
+    roles = player_roles(pool)
+    games = [read_match(path) for path in match_paths()]
+
+    @lru_cache(maxsize=1)
+    def suggestion():
+        try:
+            return best_legal_xi(pool, games, roles)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/twist", tags=["Season"])
+    @app.get("/auto-pick", tags=["Season"])
+    def twist():
+        """Return the suggested XI in the exact format accepted by POST /teams."""
+        return {k: suggestion()[k] for k in TeamRequest.model_fields}
+
+    @app.get("/teams/{team_id}/suggest", tags=["Season"])
+    def suggest_xi(team_id: int):
+        """Compare a saved XI with the best legal XI over the same 12 matches."""
+        team = team_from_row(get_team(team_id).model_dump(), pool)
+        yours = team_season_points(team, games, roles)["total"]
+        best = suggestion()
+        return dict(team_id=team_id, your_points=yours, suggested_points=best["expected_points"],
+                    points_left_on_the_table=round(best["expected_points"] - yours, 1),
+                    suggestion=best)
+
+
+
+    @app.get("/teams/{team_id}/points", tags=["Season"], summary="Season points for a registered team")
+    def points(team_id: int):
+        record = get_team(team_id)
+        team = team_from_row(record.model_dump(), pool)
+
+        result = team_season_points(team, games, roles)
+        latest = team_match_points(team, games[-1], roles)["players"] if games else []
+        return dict(team_id=team_id, team_name=team.team_name, owner=team.owner,
+                    matches_played=len(games), total_points=result["total"],
+                    per_match=result["per_match"], players=latest)
 
     return app
 

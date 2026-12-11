@@ -1,116 +1,45 @@
-"""Auto-pick a legal fantasy XI using supplied player points per credit.
-
-Points are supplied by the caller because this project does not define an
-official fantasy scoring formula. The selector does not invent one.
-"""
-
-from __future__ import annotations
-
-from collections import Counter
-
-from .models import FantasyTeam, Pool
-from .rules import (
-    MAX_CREDITS,
-    MAX_FROM_ONE_FRANCHISE,
-    ROLE_LIMITS,
-    TEAM_SIZE,
-)
+"""Choose the highest-scoring legal XI in the supplied match window."""
+import numpy as np
+from scipy.optimize import Bounds, LinearConstraint, milp
+from .models import FantasyTeam
+from .points import score_match, team_season_points
+from .rules import ROLE_LIMITS, MAX_CREDITS, TEAM_SIZE, MAX_FROM_ONE_FRANCHISE
 
 
-def best_legal_xi(
-    pool: Pool,
-    points_by_player: dict[str, float],
-    *,
-    team_name: str = "Auto-picked XI",
-    owner: str = "Dugout Auto-pick",
-) -> dict:
-    """Return a legal XI ranked greedily by points per credit.
-
-    The algorithm first satisfies each role's minimum, then fills remaining
-    slots with the best affordable candidates without breaking any limit.
-    """
-    if not pool:
-        raise ValueError("Player pool is empty")
-
-    def points(player_id: str) -> float:
-        value = float(points_by_player.get(player_id, 0.0))
-        if value < 0:
-            raise ValueError(f"Points cannot be negative: {player_id}")
-        return value
-
-    ranked = sorted(
-        pool.values(),
-        key=lambda player: (
-            -(points(player.player_id) / player.credits),
-            -points(player.player_id),
-            player.player_id,
-        ),
-    )
-
-    selected = []
-    roles = Counter()
-    franchises = Counter()
-    credits_used = 0.0
-
-    def can_add(player) -> bool:
-        return (
-            player not in selected
-            and roles[player.role] < ROLE_LIMITS[player.role][1]
-            and franchises[player.franchise] < MAX_FROM_ONE_FRANCHISE
-            and credits_used + player.credits <= MAX_CREDITS + 1e-9
-        )
-
-    # Meet the minimum required number for every role first.
-    for role, (minimum, _maximum) in ROLE_LIMITS.items():
-        while roles[role] < minimum:
-            candidate = next(
-                (p for p in ranked if p.role == role and can_add(p)), None
-            )
-            if candidate is None:
-                raise ValueError(f"Cannot satisfy the minimum {role} requirement")
-            selected.append(candidate)
-            roles[role] += 1
-            franchises[candidate.franchise] += 1
-            credits_used += candidate.credits
-
-    # Fill the remaining slots by the same points-per-credit ranking.
-    while len(selected) < TEAM_SIZE:
-        candidate = next((p for p in ranked if can_add(p)), None)
-        if candidate is None:
-            raise ValueError("Could not build an XI within the selection rules")
-        selected.append(candidate)
-        roles[candidate.role] += 1
-        franchises[candidate.franchise] += 1
-        credits_used += candidate.credits
-
-    ordered_by_points = sorted(
-        selected, key=lambda p: (-points(p.player_id), p.player_id)
-    )
-    team = FantasyTeam(team_name, owner, selected)
-    team.set_captain(ordered_by_points[0], ordered_by_points[1])
+def best_legal_xi(players, season, roles):
+    pool = sorted(players.values(), key=lambda player: player.player_id)
+    n = len(pool)
+    if n < TEAM_SIZE:
+        raise ValueError("Not enough players to form an XI")
+    games = list(season)
+    cards = [score_match(game, roles) for game in games]
+    totals = np.array([sum(card.get(p.name, {}).get("total", 0) for card in cards)
+                       for p in pool], dtype=float)
+    # Three binary vectors mark selected players, captain and vice-captain.
+    selected, captain, vice = np.split(np.eye(3*n), 3)
+    rules = [LinearConstraint(selected.sum(0), TEAM_SIZE, TEAM_SIZE),
+             LinearConstraint(captain.sum(0), 1, 1),
+             LinearConstraint(vice.sum(0), 1, 1),
+             LinearConstraint(captain + vice - selected, -np.inf, 0),
+             LinearConstraint(np.array([p.credits for p in pool]) @ selected, 0, MAX_CREDITS)]
+    for role, (low, high) in ROLE_LIMITS.items():
+        rows = selected[[p.role == role for p in pool]]
+        rules.append(LinearConstraint(rows.sum(0), low, high))
+    for club in sorted({p.franchise for p in pool}):
+        rows = selected[[p.franchise == club for p in pool]]
+        rules.append(LinearConstraint(rows.sum(0), 0, MAX_FROM_ONE_FRANCHISE))
+    # The base score already includes both leaders once.
+    objective = -np.concatenate([totals, totals, totals * 0.5])
+    solution = milp(objective, integrality=1, bounds=Bounds(0, 1),
+                    constraints=rules, options={"mip_rel_gap": 0.0})
+    if not solution.success:
+        raise ValueError("No optimal legal XI found for this player pool")
+    picks, cap, vc = np.split(solution.x, 3)
+    team = FantasyTeam("Panthers Auto XI", "Auto-pick")
+    for player, picked in zip(pool, picks):
+        if picked > 0.5:
+            team.add_player(player)
+    team.set_captain(pool[cap.argmax()], pool[vc.argmax()])
     team.validate()
-
-    player_rows = [
-        {
-            "player_id": player.player_id,
-            "name": player.name,
-            "role": player.role,
-            "franchise": player.franchise,
-            "credits": player.credits,
-            "points": points(player.player_id),
-            "points_per_credit": round(points(player.player_id) / player.credits, 3),
-        }
-        for player in selected
-    ]
-    return {
-        "team_name": team_name,
-        "owner": owner,
-        "players": player_rows,
-        "player_ids": [p.player_id for p in selected],
-        "captain": team.captain.player_id,
-        "vice_captain": team.vice_captain.player_id,
-        "credits_used": round(team.total_credits(), 2),
-        "credits_left": round(MAX_CREDITS - team.total_credits(), 2),
-        "expected_points": round(sum(points(p.player_id) for p in selected), 2),
-        "selection_method": "greedy points per credit; role minimums first",
-    }
+    score = team_season_points(team, games, roles)["total"]
+    return dict(**team.to_dict(), expected_points=score, credits_used=team.total_credits())

@@ -1,8 +1,8 @@
 # Upload Python Panthers to GitHub
 
-Open the extracted folder that contains README.md, data, tests, dugout and run.py. In VS Code use **Terminal > New Terminal**. Run `git --version` and `git status`. If you have an existing Week 1 repository, use route A. For an entirely new project, use route B.
+Open the extracted folder that contains README.md, data, tests, dugout and run.py. In VS Code use **Terminal > New Terminal**. Run `git --version` and `git status`. If you have an existing Week 2 repository, use route A. For an entirely new project, use route B.
 
-## A. Keep an existing Week 1 repository
+## A. Keep an existing Week 2 repository
 
 1. Open your own repository on GitHub. Click **Code**, select **HTTPS** and copy the URL. Use the actual address in place of the example.
 2. Run the commands below from a parent directory. The new local folder must not already exist.
@@ -22,7 +22,7 @@ git status --short
 git diff --stat
 git add .
 git diff --cached --stat
-git commit -m "Add Python Panthers API, legal transfers and tests"
+git commit -m "Add Panthers scoring, season report and team points API"
 git push
 ```
 
